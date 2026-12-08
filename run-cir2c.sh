@@ -32,12 +32,18 @@
 # Usage:
 #   Single file:  run-cir2c.sh [OPTIONS] <input-file> <output.c>
 #   Multi file:   run-cir2c.sh [OPTIONS] <input1> [input2 ...] --merge c|cir <output.c>
+#   CIR only:     run-cir2c.sh [OPTIONS] --emit-cir <input-file> <output.cir>
 #
 # Options:
 #   --lang c|c++              Language (default: infer from file extension)
 #   --std STD                 Standard (default: c23 or c++23)
 #   --merge c|cir             Merge strategy for multi-file (default: c)
-#   --mlir FILE               Save intermediate CIR MLIR to FILE (default: temp)
+#   --mlir FILE               Save intermediate CIR MLIR to FILE (default: temp);
+#                             with --merge cir, the merged module before lowering
+#   --emit-cir                Write the CIR of one input as --merge cir merges it
+#                             (without calling-convention lowering) and stop. A
+#                             .cir input of --merge cir is used as it is, so each
+#                             unit can be compiled with its own flags.
 #   --cflag FLAG              Add FLAG to the CIR generation step (repeatable)
 #   --[no-]externalize-std    Externalize (default) or keep std:: calls
 #   --tu-part                 The output is one translation unit of several; it
@@ -78,6 +84,7 @@ EXTRA_CFLAGS=()    # further flags for CIR generation (--cflag), e.g. -D
 EXTERNALIZE_STD=true
 TU_PART=()
 CIR_CFLAGS=()
+EMIT_CIR=false
 
 usage() {
     echo "Usage: $0 [OPTIONS] <input-file(s)> <output.c>" >&2
@@ -86,7 +93,7 @@ usage() {
     echo "  --mlir FILE" >&2
     echo "  --include DIR   add -I DIR to CIR generation (repeatable)" >&2
     echo "  --cflag FLAG    add FLAG to CIR generation (repeatable)" >&2
-    echo "  --[no-]externalize-std, --tu-part, --no-call-conv-lowering" >&2
+    echo "  --[no-]externalize-std, --tu-part, --no-call-conv-lowering, --emit-cir" >&2
     exit 1
 }
 
@@ -101,6 +108,7 @@ while [[ $# -gt 0 ]]; do
         --externalize-std)    EXTERNALIZE_STD=true; shift ;;
         --no-externalize-std) EXTERNALIZE_STD=false; shift ;;
         --tu-part)            TU_PART=(--tu-part); shift ;;
+        --emit-cir)           EMIT_CIR=true; shift ;;
         --no-call-conv-lowering) CIR_CFLAGS=(-Xclang -fno-clangir-call-conv-lowering); shift ;;
         --) shift; break ;;
         -*) usage ;;
@@ -264,7 +272,10 @@ compile_to_cir() {
         -Xclang -fno-clangir-call-conv-lowering ${EXTRA_CFLAGS[@]+"${EXTRA_CFLAGS[@]}"} || exit 2
 }
 
-if [[ "$NUM_INPUTS" -eq 1 ]]; then
+if [[ "$EMIT_CIR" == true ]]; then
+    [[ "$NUM_INPUTS" -eq 1 ]] || { echo "Error: --emit-cir takes one input file" >&2; exit 1; }
+    compile_to_cir "${INPUT_FILES[0]}" "$OUTPUT_C"
+elif [[ "$NUM_INPUTS" -eq 1 ]]; then
     # Single-file path: backward compatible
     INPUT_FILE="${INPUT_FILES[0]}"
 
@@ -310,6 +321,10 @@ else
             for input_file in "${INPUT_FILES[@]}"; do
                 # Name the temporary after its source, so that cir-merge's
                 # diagnostics say which translation unit they are about.
+                if [[ "$input_file" == *.cir ]]; then
+                    MLIR_FILES+=("$input_file")
+                    continue
+                fi
                 tmp_mlir=$(mktemp --suffix="-$(basename "$input_file").cir")
                 _TEMPS+=("$tmp_mlir")
                 compile_to_cir "$input_file" "$tmp_mlir"
@@ -318,7 +333,7 @@ else
             # Merge all MLIR files. cir-merge is conservative: it rejects
             # what it cannot merge soundly (see "Merging translation units"
             # in README.md) instead of producing an approximate module.
-            MERGED_MLIR=$(_tmpmlir "")
+            MERGED_MLIR=$(_tmpmlir "$MLIR_OUT")
             "$CIR_MERGE_BIN" --output "$MERGED_MLIR" "${MLIR_FILES[@]}" || exit 5
             if [[ ${#CIR_CFLAGS[@]} -eq 0 ]]; then
                 LOWERED_MLIR=$(_tmpmlir "")
