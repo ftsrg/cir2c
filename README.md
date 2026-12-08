@@ -651,19 +651,65 @@ which the next script skips. The file does not say which units are linked into
 which program. Select the units of one program with `--select REGEX`.
 
 `scripts/compile-commands.py` writes a shell script with the `run-cir2c.sh`
-commands. Each command keeps the options of its unit. The options after `--` go
-to each command.
+commands; it runs nothing itself. Each command has the `-I`, `-isystem`,
+`-iquote`, `-idirafter`, `-include`, `-D` and `-U` options of its unit as
+`--cflag`, and the `-std` of the unit as `--std`. Response files (`@FILE`) are
+expanded and relative paths are made absolute. The options after `--` go to each
+`run-cir2c.sh` command, for example `-- --no-externalize-std`. The script stops
+at the first command that fails, with the exit code of `run-cir2c.sh`
+([5.1](#51-the-run-cir2csh-script)). Run it in the directory where the output
+should go.
+
+**Merged** (`--merge merged.c`):
 
 ```bash
-# One C file and one CIR file per unit (--tu-part), in out/
-scripts/compile-commands.py compile_commands.json --per-tu out > per-tu.sh
-sh per-tu.sh
-
-# The CIR of each unit (--emit-cir) in merged.tus/, then one --merge cir:
-# merged.cir is the merged module, merged.c its translation
 scripts/compile-commands.py compile_commands.json --merge merged.c > merge.sh
 sh merge.sh
 ```
+
+`merge.sh` contains:
+
+```bash
+mkdir -p merged.tus
+run-cir2c.sh --std gnu++11 --cflag -I/src/include --cflag -DNDEBUG --emit-cir /src/a.cpp merged.tus/src_a.cpp.cir
+run-cir2c.sh --std gnu++11 --cflag -I/src/include --cflag -DNDEBUG --emit-cir /src/b.cpp merged.tus/src_b.cpp.cir
+...
+run-cir2c.sh --merge cir --mlir merged.cir merged.tus/src_a.cpp.cir merged.tus/src_b.cpp.cir ... merged.c
+```
+
+It writes:
+
+| File | Content |
+|---|---|
+| `merged.tus/*.cir` | the CIR of each unit, before the calling-convention lowering |
+| `merged.cir` | the merged module of `cir-merge`, before the lowering |
+| `merged.c` | the C translation of the merged module: one C program |
+
+**One file per unit** (`--per-tu out`):
+
+```bash
+scripts/compile-commands.py compile_commands.json --per-tu out > per-tu.sh
+sh per-tu.sh
+```
+
+`per-tu.sh` contains one command
+`run-cir2c.sh ... --tu-part --mlir out/<unit>.cir <unit> out/<unit>.c` for each
+unit. It writes `out/<unit>.c`, which keeps the C linkage of its symbols (see
+[5.6](#56-merge-translation-units)), and `out/<unit>.cir`.
+
+**Next steps.**
+
+- The output is a program only if the selected units contain `main()`. For a
+  library, write a harness unit with a `main()` that calls the library. For
+  `--merge`, translate it with `run-cir2c.sh --emit-cir` and the options of the
+  library, and add its `.cir` file to the last line of `merge.sh`. For
+  `--per-tu`, translate it with `--tu-part` like the other units.
+- Give `merged.c` to a C verifier, or give the files of `out/` to a verifier that
+  links them, such as Theta with a `.yml` file that lists them as `input_files`.
+- If `cir-merge` rejects the units (exit code 5), see
+  [The supported subset](#the-supported-subset). If the lowering of the merged
+  module fails (exit code 3), leave out the unit with the type (`--select`), or
+  translate per unit.
 
 The models of `--no-externalize-std` need C++17 or later. Give `--std c++17`
 to replace the `-std` of each unit. The options are those of the build, so a
