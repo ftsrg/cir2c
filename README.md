@@ -327,6 +327,7 @@ only for C++.
 ```
 run-cir2c.sh [OPTIONS] <input-file> <output.c>
 run-cir2c.sh [OPTIONS] --merge c|cir <input1> <input2> [...] <output.c>
+run-cir2c.sh [OPTIONS] --emit-cir <input-file> <output.cir>
 ```
 
 Give the options before the input files. With more than one input file, the
@@ -337,7 +338,8 @@ script merges the translation units into one C program. See
 |---|---|
 | `--lang c\|c++` | Set the input language. The default comes from the file extension. The `.cpp`, `.cxx`, `.cc` and `.C` extensions are C++. |
 | `--std STD` | Set the language standard. The default is `c23` for C and `c++23` for C++. |
-| `--mlir FILE` | Write the intermediate CIR to `FILE`. Use this option to find problems. |
+| `--mlir FILE` | Write the intermediate CIR to `FILE`. Use this option to find problems. With `--merge cir`, `FILE` is the merged module before the calling-convention lowering. |
+| `--emit-cir` | Write the CIR of one input file as `--merge cir` merges it, without the calling-convention lowering, and stop. An input file of `--merge cir` that ends in `.cir` is merged as it is. Thus each translation unit can have its own options. See [5.8](#58-translate-the-units-of-a-build). |
 | `--include DIR` | Add the `-I DIR` option to the CIR step. You can give this option more than one time. |
 | `--cflag FLAG` | Add `FLAG` to the CIR step, for example `-DNAME=VALUE`. You can give this option more than one time. The script adds no such flag itself. |
 | `--no-call-conv-lowering` | Skip the ClangIR calling-convention lowering, for types that it cannot lower yet. **CAUTION:** this is not sound. An object with a move constructor is then passed as a bitwise copy, so the caller never sees it moved from and destroys it. Use it for all translation units of a program or for none. |
@@ -631,6 +633,41 @@ These usual programs are errors at the moment:
 or that live in its compiled library. Give it with `--include libcxx-om/c++/v1
 --no-externalize-std`. All other headers stay libc++'s. See
 [OM_DESIGN.md](OM_DESIGN.md) for what each model does and what it does not preserve.
+
+### 5.8 Translate the units of a build
+
+Each translation unit needs the `-I`, `-D`, `-include` and `-std` options of its
+build. CodeChecker's build logger writes them to a `compile_commands.json` file,
+for any build system. CMake can also write the file
+(`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`).
+
+```bash
+pip install codechecker
+CodeChecker log -b "make -j8" -o compile_commands.json   # the usual build command
+```
+
+Log only the build step: a logged CMake configure step adds its compiler checks,
+which the next script skips. The file does not say which units are linked into
+which program. Select the units of one program with `--select REGEX`.
+
+`scripts/compile-commands.py` writes a shell script with the `run-cir2c.sh`
+commands. Each command keeps the options of its unit. The options after `--` go
+to each command.
+
+```bash
+# One C file and one CIR file per unit (--tu-part), in out/
+scripts/compile-commands.py compile_commands.json --per-tu out > per-tu.sh
+sh per-tu.sh
+
+# The CIR of each unit (--emit-cir) in merged.tus/, then one --merge cir:
+# merged.cir is the merged module, merged.c its translation
+scripts/compile-commands.py compile_commands.json --merge merged.c > merge.sh
+sh merge.sh
+```
+
+The models of `--no-externalize-std` need C++17 or later. Give `--std c++17`
+to replace the `-std` of each unit. The options are those of the build, so a
+release build gives `-DNDEBUG` and has no assertions. `--drop-ndebug` removes it.
 
 ## 6. The LLVM toolchain
 
