@@ -96,8 +96,10 @@ cir2c writes a comment in the output file for each approximation that it makes.
 ## 2. Get the binaries
 
 Each push to the `main` branch makes a release. The release contains static
-binaries: `cir2c`, `clang`, `clang++` and `cir-opt`. The binaries need only
-libc. You do not have to build or install LLVM.
+binaries: `cir2c`, `cir-merge`, `clang`, `clang++` and `cir-opt`. The binaries
+need only libc. You do not have to build or install LLVM. The release also
+contains the `run-cir2c.sh` script with its helper scripts and models, so you do
+not need a source checkout.
 
 ```bash
 gh release download --repo ftsrg/cir2c --pattern 'cir2c-*.zip'
@@ -112,23 +114,28 @@ The archive contains these items:
 
 | Item | Contents |
 |---|---|
-| `cir2c`, `clang`, `clang++`, `cir-opt` | The static binaries |
-| `include/` | The Clang resource headers |
-| `libcxx/` | The libc++ headers and the static libraries |
+| `run-cir2c.sh` | The script that does all the steps ([5. Operation](#5-operation)) |
+| `scripts/`, `models/` | The helper scripts and the operational models of the script |
+| `bin/` | The static binaries `cir2c`, `cir-merge`, `clang`, `clang++`, `cir-opt` |
+| `lib/clang/` | The Clang resource headers |
+| `include/c++/v1`, `lib/` | The libc++ headers and the static libraries |
 | `llvm-version.txt` | The LLVM revision of the build |
 | `LICENSE`, `LICENSE.LLVM` | The licenses |
 
-To translate a C++ program with these binaries, do the steps that follow:
+The directory is an install prefix of the toolchain. `run-cir2c.sh` uses the
+binaries in `bin/` ([5.3](#53-how-the-scripts-find-the-tools)):
 
 ```bash
-./clang++ -std=c++23 -stdlib=libc++ -nostdinc++ -isystem ./libcxx/include/c++/v1 \
-          -S -emit-cir hello.cpp -o hello.mlir
-./cir2c hello.mlir hello.c
+./run-cir2c.sh hello.cpp hello.c
 ```
 
-If you have a source checkout, use the `run-cir2c.sh` script. The script does
-all the steps and sets these flags for you. Refer to
-[5. Operation](#5-operation).
+The script sets the flags of the steps for you. Without the script, the steps
+are:
+
+```bash
+./bin/clang++ -std=c++23 -stdlib=libc++ -S -emit-cir hello.cpp -o hello.mlir
+./bin/cir2c hello.mlir hello.c
+```
 
 ---
 
@@ -268,8 +275,10 @@ ctest --test-dir build --output-on-failure
 ./scripts/build-static-binaries.sh      # Writes to the ./output directory
 ```
 
-The script compiles cir2c on the toolchain image and exports the binaries. The
-script does not build LLVM again. Thus the script is quick.
+The script compiles cir2c on the toolchain image and exports the binaries, with
+`run-cir2c.sh`, `scripts/` and `models/`, in the layout of the release
+([2. Get the binaries](#2-get-the-binaries)). The script does not build LLVM
+again. Thus the script is quick.
 
 If your user account is not in the `docker` group, set `DOCKER='sudo docker'`.
 
@@ -381,13 +390,20 @@ this sequence:
 
 1. The `$CIR2C_LLVM_PREFIX` directory
 2. The `<repository>/llvm-install` directory
-3. The `/opt/cir` directory
-4. The `PATH` variable
+3. The `<repository>` directory itself, which is the case for a release archive
+4. The `/opt/cir` directory
+5. The `PATH` variable
 
 The scripts examine these locations for the `cir2c` binary:
 
 1. The `$CIR2C_BIN` file
-2. The `${CIR2C_BUILD_DIR:-<repository>/build}/cir2c` file
+2. The `$CIR2C_BUILD_DIR/cir2c` file, if `$CIR2C_BUILD_DIR` is set
+3. The `<repository>/bin/cir2c` file of a release archive
+4. The `<repository>/build/cir2c` file
+
+`cir-merge` is taken from `$CIR_MERGE_BIN`, else from the directory of `cir2c`.
+Here `<repository>` is the directory of `run-cir2c.sh`: a source checkout or an
+unpacked release.
 
 If the scripts find no tool, they print the locations that they examined.
 
@@ -651,7 +667,9 @@ which the next script skips. The file does not say which units are linked into
 which program. Select the units of one program with `--select REGEX`.
 
 `scripts/compile-commands.py` writes a shell script with the `run-cir2c.sh`
-commands; it runs nothing itself. Each command has the `-I`, `-isystem`,
+commands; it runs nothing itself. It is in the release archive and in the
+source checkout, and its commands use the `run-cir2c.sh` next to it. Thus the
+release alone is sufficient. Each command has the `-I`, `-isystem`,
 `-iquote`, `-idirafter`, `-include`, `-D` and `-U` options of its unit as
 `--cflag`, and the `-std` of the unit as `--std`. Response files (`@FILE`) are
 expanded and relative paths are made absolute. The options after `--` go to each

@@ -145,9 +145,26 @@ jobs:
       - name: Smoke-test the binaries
         if: steps.existing.outputs.skip == 'false'
         run: |
-          ./output/cir2c --version
-          ./output/clang --version | head -1
-          file output/cir2c | tee /dev/stderr | grep -q 'ELF 64-bit'
+          ./output/bin/cir2c --version
+          ./output/bin/clang --version | head -1
+          file output/bin/cir2c | tee /dev/stderr | grep -q 'ELF 64-bit'
+
+      # Run the shipped driver from a copy of the output alone, away from the
+      # checkout, so that it can only find the binaries of the archive.
+      - name: Smoke-test the driver
+        if: steps.existing.outputs.skip == 'false'
+        run: |
+          T=$(mktemp -d)
+          cp -r output "$T/rel"
+          cp test/multi-tu/merge_cir_strict/*.cpp "$T/"
+          cd "$T"
+          printf '#include <stddef.h>\n#include <vector>\nint main() { std::vector<int> v{1, 2}; size_t n = v.size(); return n == 2 ? 0 : 1; }\n' > vec.cpp
+          ./rel/run-cir2c.sh vec.cpp vec.c
+          ./rel/run-cir2c.sh --no-externalize-std --merge cir main.cpp helper.cpp merged.c
+          printf '[{"directory": "%s", "file": "main.cpp", "arguments": ["c++", "-DX=1", "-c", "main.cpp"]},\n {"directory": "%s", "file": "helper.cpp", "arguments": ["c++", "-c", "helper.cpp"]}]\n' "$T" "$T" > compile_commands.json
+          ./rel/scripts/compile-commands.py compile_commands.json --merge ccdb.c -- --no-externalize-std > merge.sh
+          sh merge.sh
+          ls -l vec.c merged.c ccdb.c ccdb.cir ccdb.tus
 
       - name: Package
         if: steps.existing.outputs.skip == 'false'
@@ -179,14 +196,16 @@ jobs:
           NOTES=$(cat <<EOF
           Built from \`${RELEASE_SHA}\` against LLVM \`${LLVM_PIN}\`.
 
-          \`${ARCHIVE}\` contains statically linked \`cir2c\`, \`clang\`,
-          \`clang++\` and \`cir-opt\`, the Clang resource headers (\`include/\`),
-          the libc++ headers and static archives (\`libcxx/\`), and the LLVM
-          license. They depend only on libc.
+          \`${ARCHIVE}\` contains statically linked \`cir2c\`, \`cir-merge\`,
+          \`clang\`, \`clang++\` and \`cir-opt\` (\`bin/\`), the Clang resource
+          headers (\`lib/clang/\`), the libc++ headers and static archives
+          (\`include/c++/v1\`, \`lib/\`), and the LLVM license. They depend only
+          on libc. The driver \`run-cir2c.sh\`, \`scripts/\` and \`models/\` are
+          included and use the binaries of the archive.
 
           \`\`\`bash
           unzip ${ARCHIVE} && cd ${RELEASE_DIR}
-          ./cir2c --version
+          ./run-cir2c.sh input.cpp output.c
           \`\`\`
 
           See [README.md](https://github.com/${GITHUB_REPOSITORY}/blob/main/README.md#5-operation).

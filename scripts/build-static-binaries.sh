@@ -16,8 +16,10 @@
 
 set -euo pipefail
 
-# Build the self-contained cir2c/clang/clang++/cir-opt binaries with Docker
-# Buildx (BuildKit) and export them to ./output/.
+# Build the self-contained cir2c/cir-merge/clang/clang++/cir-opt binaries with
+# Docker Buildx (BuildKit) and export them to ./output/ as an install prefix
+# (bin/, lib/clang/, include/c++/v1), together with run-cir2c.sh, scripts/ and
+# models/, so that ./output/run-cir2c.sh works without the repository.
 #
 # LLVM is built statically once, in the toolchain base image
 # (docker/llvm.Dockerfile, published as ghcr.io/ftsrg/cir2c-llvm); this script
@@ -41,8 +43,9 @@ while [[ $# -gt 0 ]]; do
             cat <<'EOF'
 Usage: scripts/build-static-binaries.sh [--output DIR]
 
-Builds the self-contained cir2c/clang/clang++/cir-opt binaries with Docker
-Buildx and exports them to ./output/ (or --output DIR).
+Builds the self-contained cir2c/cir-merge/clang/clang++/cir-opt binaries with
+Docker Buildx and exports them, with run-cir2c.sh, scripts/ and models/, to
+./output/ (or --output DIR).
 
 Environment:
   DOCKER      docker command to use (default: docker; set to "sudo docker"
@@ -91,15 +94,25 @@ if [[ ! -w "$OUTPUT_DIR" ]] || [[ "$(stat -c %u "$OUTPUT_DIR")" != "$(id -u)" ]]
         || sudo chown -R "$(id -u):$(id -g)" "$OUTPUT_DIR"
 fi
 
-if [[ ! -f "$OUTPUT_DIR/clang" || ! -f "$OUTPUT_DIR/cir2c" ]]; then
-    echo "Error: expected binaries not found in $OUTPUT_DIR." >&2
-    ls -lah "$OUTPUT_DIR" >&2 || true
-    exit 1
-fi
+for b in clang cir-opt cir2c cir-merge; do
+    if [[ ! -f "$OUTPUT_DIR/bin/$b" ]]; then
+        echo "Error: expected binary not found: $OUTPUT_DIR/bin/$b" >&2
+        ls -lahR "$OUTPUT_DIR" >&2 || true
+        exit 1
+    fi
+done
+
+# The driver and its helpers. run-cir2c.sh finds the binaries in bin/ through
+# scripts/cir-toolchain.sh, which takes its own directory as a toolchain prefix.
+cp "$REPO_ROOT/run-cir2c.sh" "$OUTPUT_DIR/"
+mkdir -p "$OUTPUT_DIR/scripts"
+cp "$REPO_ROOT/scripts/cir-toolchain.sh" "$REPO_ROOT/scripts/merge-c.sh" \
+   "$REPO_ROOT/scripts/compile-commands.py" "$OUTPUT_DIR/scripts/"
+cp -r "$REPO_ROOT/models" "$OUTPUT_DIR/models"
 
 echo
 echo "✓ Build complete — binaries are in $OUTPUT_DIR/"
 echo
-file "$OUTPUT_DIR/clang" "$OUTPUT_DIR/cir2c" || true
+file "$OUTPUT_DIR/bin/clang" "$OUTPUT_DIR/bin/cir2c" || true
 echo
-ls -lh "$OUTPUT_DIR/"
+ls -lh "$OUTPUT_DIR/" "$OUTPUT_DIR/bin/"

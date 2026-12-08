@@ -29,17 +29,19 @@
 #   $CIR2C_LLVM_PREFIX   toolchain prefix
 #   $CIR2C_BIN           cir2c executable
 #   $CIR_MERGE_BIN       cir-merge executable (default: next to cir2c)
-#   $CIR2C_BUILD_DIR     build directory to take cir2c from (default <repo>/build)
+#   $CIR2C_BUILD_DIR     build directory to take cir2c from (default <repo>/build,
+#                        or <repo>/bin in a release archive)
 #
 # Everything is resolved relative to $CIR2C_REPO_ROOT, which the sourcing script
-# must set before sourcing this file.
+# must set before sourcing this file. An unpacked release archive is itself a
+# toolchain prefix (bin/clang, bin/cir2c, ...), so it is found the same way.
 
 : "${CIR2C_REPO_ROOT:?cir-toolchain.sh: CIR2C_REPO_ROOT must be set before sourcing}"
 
 # --- LLVM toolchain --------------------------------------------------------
 _cir_prefix_candidates=()
 [[ -n "${CIR2C_LLVM_PREFIX:-}" ]] && _cir_prefix_candidates+=("$CIR2C_LLVM_PREFIX")
-_cir_prefix_candidates+=("$CIR2C_REPO_ROOT/llvm-install" "/opt/cir")
+_cir_prefix_candidates+=("$CIR2C_REPO_ROOT/llvm-install" "$CIR2C_REPO_ROOT" "/opt/cir")
 
 CIR_PREFIX=""
 for _c in "${_cir_prefix_candidates[@]}"; do
@@ -62,7 +64,11 @@ CIR_LIBCXX="$CIR_PREFIX/include/c++/v1"
 
 # --- cir2c binary ----------------------------------------------------------
 if [[ -z "${CIR2C_BIN:-}" ]]; then
-    CIR2C_BIN="${CIR2C_BUILD_DIR:-$CIR2C_REPO_ROOT/build}/cir2c"
+    if [[ -z "${CIR2C_BUILD_DIR:-}" && -x "$CIR2C_REPO_ROOT/bin/cir2c" ]]; then
+        CIR2C_BIN="$CIR2C_REPO_ROOT/bin/cir2c"
+    else
+        CIR2C_BIN="${CIR2C_BUILD_DIR:-$CIR2C_REPO_ROOT/build}/cir2c"
+    fi
 fi
 
 if [[ -z "${CIR_MERGE_BIN:-}" ]]; then
